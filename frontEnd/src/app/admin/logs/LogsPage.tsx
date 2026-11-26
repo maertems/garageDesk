@@ -22,9 +22,10 @@ type ActionEntry = {
   params: Record<string, unknown> | null;
 };
 
-type Onglet = "notifications" | "sync" | "actions";
+type Onglet = "errors" | "notifications" | "sync" | "actions";
 
 const ONGLETS: { cle: Onglet; libelle: string }[] = [
+  { cle: "errors", libelle: "Erreurs" },
   { cle: "notifications", libelle: "Notifications" },
   { cle: "sync", libelle: "Synchronisation" },
   { cle: "actions", libelle: "Actions" },
@@ -46,8 +47,8 @@ function Cellule({ children, className = "" }: { children: React.ReactNode; clas
   return <td className={`border-t px-3 py-2 align-top ${className}`}>{children}</td>;
 }
 
-export default function LogsPage() {
-  const [onglet, setOnglet] = useState<Onglet>("notifications");
+export default function LogsPage({ initialTab = "notifications" }: { initialTab?: Onglet }) {
+  const [onglet, setOnglet] = useState<Onglet>(initialTab);
   const [seulementEchecs, setSeulementEchecs] = useState(false);
   const [entries, setEntries] = useState<LogEntry[]>([]);
   const [actions, setActions] = useState<ActionEntry[]>([]);
@@ -68,7 +69,8 @@ export default function LogsPage() {
         setFichierAbsent(!!d.fileMissing);
         setChemin(d.path ?? "");
       } else {
-        const params = seulementEchecs ? "&onlyFailures=true" : "";
+        // Le journal des erreurs ne contient que des échecs : pas de filtre.
+        const params = seulementEchecs && onglet !== "errors" ? "&onlyFailures=true" : "";
         const r = await fetch(`/api/proxy/logs/${onglet}?limit=200${params}`);
         if (!r.ok) throw new Error();
         setEntries(await r.json());
@@ -100,7 +102,7 @@ export default function LogsPage() {
           </button>
         ))}
         <div className="ml-auto flex items-center gap-3 pb-2">
-          {onglet !== "actions" && (
+          {onglet !== "actions" && onglet !== "errors" && (
             <label className="flex items-center gap-1.5 text-sm text-muted-foreground">
               <input
                 type="checkbox"
@@ -123,6 +125,13 @@ export default function LogsPage() {
         </div>
       )}
 
+      {onglet === "errors" && (
+        <p className="text-xs text-muted-foreground">
+          Réponses « erreur interne » (5xx) de l&apos;API : une opération qui a échoué
+          côté serveur, quel que soit l&apos;écran. Une même erreur répétée n&apos;est
+          inscrite qu&apos;une fois par minute. La trace désigne la ligne fautive.
+        </p>
+      )}
       {onglet === "notifications" && (
         <p className="text-xs text-muted-foreground">
           Une ligne par canal et par tentative. Un client sans téléphone ni courriel y
@@ -180,6 +189,60 @@ export default function LogsPage() {
                     <Cellule className="font-mono text-xs">{a.action ?? "—"}</Cellule>
                   </tr>
                 ))}
+              </tbody>
+            </table>
+          </div>
+        )
+      ) : onglet === "errors" ? (
+        entries.length === 0 ? (
+          <p className="py-8 text-sm text-muted-foreground">Aucune erreur enregistrée.</p>
+        ) : (
+          <div className="overflow-x-auto rounded-lg border">
+            <table className="w-full text-sm">
+              <thead className="bg-secondary/40 text-xs uppercase tracking-wide text-muted-foreground">
+                <tr>
+                  <th className="px-3 py-2 text-left">Date</th>
+                  <th className="px-3 py-2 text-left">Requête</th>
+                  <th className="px-3 py-2 text-left">Utilisateur</th>
+                  <th className="px-3 py-2 text-left">Erreur</th>
+                </tr>
+              </thead>
+              <tbody>
+                {entries.map((e) => {
+                  const p = e.payload ?? {};
+                  const query = p.query
+                    ? "?" + new URLSearchParams(p.query as Record<string, string>).toString()
+                    : "";
+                  return (
+                    <tr key={e.id ?? Math.random()}>
+                      <Cellule className="whitespace-nowrap font-mono text-xs">
+                        {horodate(e.createdAt)}
+                      </Cellule>
+                      <Cellule className="font-mono text-xs">
+                        <span className="mr-1.5 rounded bg-destructive/10 px-1.5 py-0.5 font-medium text-destructive">
+                          {String(p.status ?? 500)}
+                        </span>
+                        {String(p.method ?? "")} {String(p.path ?? "—")}
+                        {query && <span className="break-all text-muted-foreground">{query}</span>}
+                      </Cellule>
+                      <Cellule>{p.user ? String(p.user) : "—"}</Cellule>
+                      <Cellule className="text-xs">
+                        <div className="text-destructive">
+                          <span className="font-medium">{String(p.errorType ?? "Erreur")}</span>
+                          {p.error ? ` : ${String(p.error)}` : ""}
+                        </div>
+                        {p.trace ? (
+                          <details className="mt-1">
+                            <summary className="cursor-pointer text-muted-foreground">Trace</summary>
+                            <pre className="mt-1 max-h-80 max-w-3xl overflow-auto rounded bg-secondary/40 p-2 font-mono text-[11px] leading-snug">
+                              {String(p.trace)}
+                            </pre>
+                          </details>
+                        ) : null}
+                      </Cellule>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

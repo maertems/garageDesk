@@ -8,7 +8,13 @@ import LogsPage from "./LogsPage";
 // identifiants d'utilisateur et des destinataires de notification. Le contrôle est
 // refait côté API (get_current_admin) — celui-ci ne fait qu'éviter d'afficher une
 // page vide à qui n'y a pas droit.
-export default async function AdminLogsPage() {
+export default async function AdminLogsPage({
+  searchParams,
+}: {
+  searchParams?: { tab?: string };
+}) {
+  // `?tab=errors` : lien de la page Administration quand des erreurs sont à lire.
+  const tab = searchParams?.tab;
   const cookieStore = await cookies();
   const cookie = cookieStore.toString();
   let user: { role: string } | null = null;
@@ -23,11 +29,11 @@ export default async function AdminLogsPage() {
     <>
       <PageHeader
         title="Journaux"
-        description="Notifications, synchronisation et actions"
+        description="Erreurs, notifications, synchronisation et actions"
         back={{ href: "/admin", label: "Administration" }}
       />
       <PageBody>
-        <LogsPage />
+        <LogsPage initialTab={tab === "errors" ? "errors" : "notifications"} />
       </PageBody>
     </>
   );

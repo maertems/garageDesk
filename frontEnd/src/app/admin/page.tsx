@@ -27,7 +27,7 @@ const adminLinks = [
   {
     href: "/admin/logs",
     title: "Journaux",
-    description: "Notifications, synchronisation et actions",
+    description: "Erreurs, notifications, synchronisation et actions",
     icon: ScrollText,
   },
   {
@@ -50,6 +50,12 @@ export default async function AdminPage() {
   if (!user || user.role !== "admin") {
     redirect("/");
   }
+  // Erreurs serveur des sept derniers jours : affichées sur la carte « Journaux »,
+  // seul endroit où un dirigeant passe sans les chercher. Une API plus ancienne
+  // (route absente) ou en panne ne doit pas empêcher la page de s'afficher.
+  const erreurs = await apiJson<{ count: number }>("/api/v1/logs/errors/count?days=7", cookie)
+    .then((d) => (typeof d?.count === "number" ? d.count : 0))
+    .catch(() => 0);
   return (
     <>
       <PageHeader
@@ -58,10 +64,12 @@ export default async function AdminPage() {
       />
       <PageBody>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 max-w-5xl">
-          {adminLinks.map(({ href, title, description, icon: Icon }) => (
+          {adminLinks.map(({ href, title, description, icon: Icon }) => {
+            const alerte = href === "/admin/logs" && erreurs > 0;
+            return (
             <Link
               key={href}
-              href={href}
+              href={alerte ? "/admin/logs?tab=errors" : href}
               className="group rounded-xl border bg-card p-5 shadow-card hover:border-primary/40 hover:shadow-md transition-all"
             >
               <div className="flex items-center gap-3 mb-2">
@@ -73,8 +81,14 @@ export default async function AdminPage() {
                 </h3>
               </div>
               <p className="text-sm text-muted-foreground">{description}</p>
+              {alerte && (
+                <p className="mt-2 inline-block rounded bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive">
+                  {erreurs} erreur{erreurs > 1 ? "s" : ""} serveur sur 7 jours
+                </p>
+              )}
             </Link>
-          ))}
+            );
+          })}
         </div>
       </PageBody>
     </>

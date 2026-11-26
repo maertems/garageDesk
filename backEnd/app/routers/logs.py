@@ -2,6 +2,8 @@
 
 Trois sources, et elles ne se valent pas :
 
+  * **erreurs** (réponses 5xx) vient de `auditEvents`, écrit par
+    `services/error_service.py`.
   * **notifications** et **synchro** viennent de `auditEvents`. Elles survivent aux
     déploiements et partent avec les sauvegardes vers l'instance de secours.
   * **actions** vient du fichier `actions.log`, écrit dans le conteneur. Il ne
@@ -109,6 +111,31 @@ def sync_log(
     current_user: dict = Depends(get_current_admin),
 ):
     return _events(["syncMatched", "syncCreated", "syncFailed"], limit, onlyFailures)
+
+
+@router.get("/errors", response_model=list[LogEntry],
+            summary="Erreurs serveur (réponses 5xx)")
+def errors_log(
+    limit: int = Query(100, ge=1, le=500),
+    current_user: dict = Depends(get_current_admin),
+):
+    # Une même erreur répétée n'entre qu'une fois par minute (error_service).
+    return _events(["serverError"], limit)
+
+
+@router.get("/errors/count", summary="Nombre d'erreurs serveur récentes")
+def errors_count(
+    days: int = Query(7, ge=1, le=90),
+    current_user: dict = Depends(get_current_admin),
+):
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT COUNT(*) AS n FROM auditEvents"
+            " WHERE eventType = %s AND createdAt >= NOW() - INTERVAL %s DAY",
+            ("serverError", days),
+        )
+        ligne = cur.fetchone()
+    return {"count": int(ligne["n"]) if ligne else 0, "days": days}
 
 
 @router.get("/actions", response_model=ActionsResponse,

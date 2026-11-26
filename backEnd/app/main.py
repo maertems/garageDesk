@@ -7,7 +7,11 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import settings as app_settings
-from app.errors import validation_exception_handler, http_exception_handler
+from app.errors import (
+    validation_exception_handler,
+    http_exception_handler,
+    unhandled_exception_handler,
+)
 from app.routers import (
     auth,
     clients,
@@ -75,6 +79,7 @@ API REST pour l'intranet {app_settings.appName} : rendez-vous, clients, véhicul
 
 app.add_exception_handler(RequestValidationError, validation_exception_handler)
 app.add_exception_handler(StarletteHTTPException, http_exception_handler)
+app.add_exception_handler(Exception, unhandled_exception_handler)
 
 
 @app.middleware("http")
