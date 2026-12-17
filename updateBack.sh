@@ -62,7 +62,11 @@ mkdir -p "$LOGS_HOST_DIR"
 # emploie un fuseau explicite (`ZoneInfo(settings.displayTimezone)`, repli
 # Europe/Paris) et ne dépend pas du fuseau du conteneur. Et le journal de fichier
 # reste en UTC, `log_service._now_iso` l'imposant explicitement.
+# `--restart unless-stopped` : le conteneur repart seul après un redémarrage de la
+# machine ou du service Docker, et après un plantage. Il ne repart PAS s'il a
+# été arrêté à la main (`docker stop`) : un arrêt voulu reste un arrêt.
 sudo docker run -d -p "${BACKEND_PORT}:80" \
+  --restart unless-stopped \
   -v "$LOGS_HOST_DIR:/app/logs" \
   -v /etc/localtime:/etc/localtime:ro \
   -e MYSQL_HOST="$MYSQL_HOST" \

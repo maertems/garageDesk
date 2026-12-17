@@ -44,7 +44,11 @@ sudo docker rm gd-frontend 2>/dev/null
 # À ne pas surestimer : les dates affichées dans l'interface sont formatées par le
 # NAVIGATEUR (`toLocaleDateString`), donc selon le fuseau du poste de l'utilisateur.
 # Ce montage ne les change pas.
+# `--restart unless-stopped` : le conteneur repart seul après un redémarrage de la
+# machine ou du service Docker, et après un plantage. Il ne repart PAS s'il a
+# été arrêté à la main (`docker stop`) : un arrêt voulu reste un arrêt.
 sudo docker run -d -p "${FRONTEND_PORT}:80" \
+  --restart unless-stopped \
   -v /etc/localtime:/etc/localtime:ro \
   -e BACKEND_URL="http://${BACKEND_HOST}:${BACKEND_PORT}" \
   -e APP_NAME="$APP_NAME" \
