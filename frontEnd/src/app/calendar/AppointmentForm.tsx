@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo } from "react";
 import { format, addMinutes, parseISO, differenceInMinutes } from "date-fns";
-import { AlertTriangle, FileText, Info, Loader2, Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, Car, FileText, Info, Loader2, Mail, MapPin, Phone, Plus, Trash2, User } from "lucide-react";
 import { libelleReferentiel, appointmentCategoryLabels, appointmentStatusLabels } from "@/lib/labels";
 import {
   Dialog,
@@ -41,10 +41,27 @@ type Client = {
   id: number;
   firstName: string;
   lastName: string;
-  email?: string;
-  phone?: string;
-  vehicles?: { id: number; licensePlate: string; brand?: string; model?: string }[];
+  email?: string | null;
+  phone?: string | null;
+  address?: string | null;
+  postalCode?: string | null;
+  city?: string | null;
+  vehicles?: {
+    id: number;
+    licensePlate: string;
+    brand?: string | null;
+    model?: string | null;
+    type?: string | null;
+    vin?: string | null;
+    mileage?: number | null;
+    registrationDate?: string | null;
+  }[];
 };
+
+/** « 0612345678 » → « 06 12 34 56 78 » ; tout autre format est rendu tel quel. */
+function telephoneLisible(tel: string): string {
+  return /^0\d{9}$/.test(tel) ? tel.replace(/(\d{2})(?=\d)/g, "$1 ") : tel;
+}
 // `label` depuis la migration 032 : facultatif, parce que l'API d'une
 // installation non migrée ne le rendra pas et que le repli de `labels.ts` prend
 // alors la main.
@@ -328,6 +345,27 @@ export default function AppointmentForm({
 
   const vehicles = useMemo(() => selectedClient?.vehicles ?? [], [selectedClient]);
 
+  // Rendez-vous existant : le client et le véhicule sont montrés dans deux
+  // encarts d'information, à la place des listes de choix — on ouvre un
+  // rendez-vous pour savoir qui vient et avec quoi, bien plus souvent que pour en
+  // changer. Le client d'un rendez-vous existant ne se change pas (décision du
+  // garage) ; « Changer de véhicule » rend la liste des véhicules de ce client.
+  const [changingVehicle, setChangingVehicle] = useState(false);
+  const showInfoCards = editingId != null && clientId !== "";
+  const selectedVehicle = useMemo(
+    () => (vehicleId === "" ? null : vehicles.find((v) => Number(v.id) === Number(vehicleId)) ?? null),
+    [vehicles, vehicleId]
+  );
+  // Fiche complète reçue ? Le client tiré du rendez-vous en mémoire n'a que son
+  // nom : tant que l'appel n'est pas revenu, on ne peut pas dire qu'il n'a ni
+  // téléphone ni courriel.
+  const clientCharge = selectedClient != null && "phone" in selectedClient;
+  const adresseClient = useMemo(() => {
+    const rue = selectedClient?.address?.trim() || "";
+    const ville = [selectedClient?.postalCode, selectedClient?.city].filter(Boolean).join(" ");
+    return rue || ville ? { rue, ville } : null;
+  }, [selectedClient]);
+
   useEffect(() => {
     if (!vehicles.length) {
       if (!editingId) setVehicleId("");
@@ -599,6 +637,136 @@ export default function AppointmentForm({
                   </h3>
                 </header>
                 <div className="p-4 space-y-3">
+                  {showInfoCards && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="rounded-md border bg-secondary/20 p-3 min-w-0">
+                          <div className="mb-2 flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                              <User className="h-3.5 w-3.5" />
+                              Client
+                            </span>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-7 px-2 text-xs"
+                              onClick={() => setInfoClientId(Number(clientId))}
+                            >
+                              <Info className="h-3.5 w-3.5" />
+                              Fiche
+                            </Button>
+                          </div>
+                          <p className="text-sm font-semibold break-words">
+                            {[selectedClient?.lastName, selectedClient?.firstName].filter(Boolean).join(" ") || "—"}
+                          </p>
+                          <div className="mt-1.5 space-y-1 text-sm">
+                            {selectedClient?.phone && (
+                              <a
+                                href={`tel:${selectedClient.phone}`}
+                                className="flex items-center gap-2 hover:text-primary"
+                              >
+                                <Phone className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                                <span className="tabular-nums">{telephoneLisible(selectedClient.phone)}</span>
+                              </a>
+                            )}
+                            {selectedClient?.email && (
+                              <a
+                                href={`mailto:${selectedClient.email}`}
+                                className="flex items-center gap-2 min-w-0 hover:text-primary"
+                              >
+                                <Mail className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                                <span className="truncate">{selectedClient.email}</span>
+                              </a>
+                            )}
+                            {adresseClient && (
+                              <p className="flex items-start gap-2">
+                                <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                                <span className="break-words">
+                                  {adresseClient.rue && <>{adresseClient.rue}<br /></>}
+                                  {adresseClient.ville}
+                                </span>
+                              </p>
+                            )}
+                            {clientCharge && !selectedClient?.phone && !selectedClient?.email && (
+                              // Sans l'un ni l'autre, aucune notification ne peut partir.
+                              <p className="text-xs text-amber-700">Ni téléphone ni courriel sur la fiche.</p>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="rounded-md border bg-secondary/20 p-3 min-w-0">
+                          <div className="mb-2 flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                              <Car className="h-3.5 w-3.5" />
+                              Véhicule
+                            </span>
+                            {selectedVehicle && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="h-7 px-2 text-xs"
+                                onClick={() => setInfoVehicleId(Number(vehicleId))}
+                              >
+                                <Info className="h-3.5 w-3.5" />
+                                Fiche
+                              </Button>
+                            )}
+                          </div>
+                          {selectedVehicle ? (
+                            <>
+                              <p className="text-sm font-semibold break-words">
+                                {[selectedVehicle.brand, selectedVehicle.model].filter(Boolean).join(" ") || "—"}
+                                {selectedVehicle.type && (
+                                  <span className="ml-1.5 font-normal text-muted-foreground">
+                                    {selectedVehicle.type}
+                                  </span>
+                                )}
+                              </p>
+                              <p className="mt-1.5">
+                                <span className="inline-block rounded border border-foreground/30 bg-card px-2 py-0.5 font-mono text-sm font-semibold tracking-wide">
+                                  {selectedVehicle.licensePlate || "—"}
+                                </span>
+                              </p>
+                              <dl className="mt-2 grid grid-cols-[auto,1fr] gap-x-3 gap-y-0.5 text-xs">
+                                {selectedVehicle.vin && (
+                                  <>
+                                    <dt className="text-muted-foreground">N° de série</dt>
+                                    <dd className="font-mono break-all">{selectedVehicle.vin}</dd>
+                                  </>
+                                )}
+                                {selectedVehicle.registrationDate && (
+                                  <>
+                                    <dt className="text-muted-foreground">Mise en circulation</dt>
+                                    <dd>{format(parseISO(selectedVehicle.registrationDate), "dd/MM/yyyy")}</dd>
+                                  </>
+                                )}
+                                {selectedVehicle.mileage != null && (
+                                  <>
+                                    <dt className="text-muted-foreground">Kilométrage</dt>
+                                    <dd className="tabular-nums">
+                                      {selectedVehicle.mileage.toLocaleString("fr-FR")} km
+                                    </dd>
+                                  </>
+                                )}
+                              </dl>
+                            </>
+                          ) : (
+                            <p className="text-sm text-muted-foreground">Aucun véhicule sur ce rendez-vous.</p>
+                          )}
+                          {!changingVehicle && (
+                            <button
+                              type="button"
+                              onClick={() => setChangingVehicle(true)}
+                              className="mt-2 text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+                            >
+                              Changer de véhicule
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                  )}
+                  {!showInfoCards && (
                   <div className="flex gap-2 min-w-0">
                     <div className="flex-1 min-w-0">
                       <ClientPicker
@@ -644,7 +812,9 @@ export default function AppointmentForm({
                       <Info className="h-4 w-4" />
                     </Button>
                   </div>
+                  )}
 
+                  {(!showInfoCards || changingVehicle) && (
                   <div className="flex items-center gap-3 min-w-0">
                     <Label className="text-sm shrink-0">Véhicule</Label>
                     <select
@@ -687,6 +857,7 @@ export default function AppointmentForm({
                       <Info className="h-4 w-4" />
                     </Button>
                   </div>
+                  )}
                 </div>
               </section>
             )}
@@ -1068,8 +1239,11 @@ export default function AppointmentForm({
 
       {/* Consultation seule : `hideEdit` retire le bouton « Modifier », qui
           navigue vers la fiche et ferait perdre le rendez-vous en cours. */}
-      <ClientModal clientId={infoClientId} onClose={() => setInfoClientId(null)} hideEdit />
-      <VehicleModal vehicleId={infoVehicleId} onClose={() => setInfoVehicleId(null)} hideEdit />
+      {/* « Modifier » mène à la fiche et quitte le formulaire : masqué pendant une
+          saisie, offert depuis les encarts d'un rendez-vous existant, où l'on
+          vient consulter. */}
+      <ClientModal clientId={infoClientId} onClose={() => setInfoClientId(null)} hideEdit={!showInfoCards} />
+      <VehicleModal vehicleId={infoVehicleId} onClose={() => setInfoVehicleId(null)} hideEdit={!showInfoCards} />
     </>
   );
 }
