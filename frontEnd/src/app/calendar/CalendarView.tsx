@@ -339,17 +339,9 @@ function DraggableAptBlock({
           {apt.prestation}
         </span>
       )}
-      {!showSingleLineOnly &&
-        (apt.loanVehicleUniqueNumber || apt.loanVehicleBrand || apt.loanVehicleModel) && (
-          <span className="overflow-hidden text-ellipsis whitespace-nowrap w-full opacity-80">
-            {[
-              apt.loanVehicleUniqueNumber ?? "",
-              [apt.loanVehicleBrand, apt.loanVehicleModel].filter(Boolean).join(" "),
-            ]
-              .filter(Boolean)
-              .join(" / ")}
-          </span>
-        )}
+      {/* Le véhicule de prêt n'est plus écrit dans le bloc : sa troisième ligne
+          débordait des rendez-vous courts. Il reste dans l'infobulle (« Prêt : … »),
+          dans la pastille de prêt en haut de la colonne et dans le formulaire. */}
     </div>
   );
 }
