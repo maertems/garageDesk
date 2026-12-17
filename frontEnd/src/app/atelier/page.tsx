@@ -15,6 +15,11 @@ export type WorkshopCar = {
   clientLastName: string | null;
   latestDocDate: string | null;
   latestDocType: string | null;
+  // Rendez-vous client de la semaine affichée, s'il y en a un. Un véhicule sans
+  // document (`latestDocType` nul) n'est dans la liste que pour ce rendez-vous.
+  appointmentId?: number | null;
+  appointmentStartTime?: string | null;
+  appointmentSubType?: string | null;
 };
 
 export type PlanningEntry = {
@@ -45,7 +50,7 @@ export default async function AtelierPage() {
   let planning: PlanningEntry[] = [];
 
   try {
-    cars = await apiJson<WorkshopCar[]>("/api/v1/workshopCarsAvailable", cookie);
+    cars = await apiJson<WorkshopCar[]>(`/api/v1/workshopCarsAvailable?weekStart=${weekStart}`, cookie);
   } catch {}
 
   try {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useMemo } from "react";
+import { useState, useCallback, useEffect, useMemo } from "react";
 import {
   DndContext,
   DragEndEvent,
@@ -43,8 +43,26 @@ function clientLabel(entry: { clientFirstName?: string | null; clientLastName?: 
     .join(" ") || "—";
 }
 
+const SUB_TYPE_LABEL: Record<string, string> = {
+  reception: "Réception",
+  visite: "Visite",
+  restitution: "Restitution",
+};
+
+/** « Réception mar. 22 à 09:00 » */
+function rdvLabel(car: WorkshopCar) {
+  if (!car.appointmentStartTime) return "";
+  const quand = format(parseISO(car.appointmentStartTime), "EEE d 'à' HH:mm", { locale: fr });
+  return `${SUB_TYPE_LABEL[car.appointmentSubType ?? ""] ?? "RDV"} ${quand}`;
+}
+
 // ---------- Postit (colonne gauche — draggable uniquement) ----------
 function CarPostit({ car }: { car: WorkshopCar }) {
+  // L'heure du rendez-vous n'est écrite qu'une fois dans le navigateur : rendue
+  // par le serveur, elle le serait dans SON fuseau (UTC dans le conteneur), et
+  // React signalerait un écart avec l'heure locale à l'hydratation.
+  const [monte, setMonte] = useState(false);
+  useEffect(() => setMonte(true), []);
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: `car-${car.vehicleId}`,
     data: { type: "car", car },
@@ -54,7 +72,11 @@ function CarPostit({ car }: { car: WorkshopCar }) {
     ? { transform: CSS.Translate.toString(transform) }
     : undefined;
 
-  const colorClass = DOC_TYPE_COLOR[car.latestDocType ?? ""] ?? "border-l-muted-foreground/30";
+  // Sans document, le véhicule n'est là que pour son rendez-vous : liseré ambre,
+  // celui des post-its liés à un rendez-vous dans les colonnes des jours.
+  const colorClass =
+    DOC_TYPE_COLOR[car.latestDocType ?? ""] ??
+    (car.appointmentStartTime ? "border-l-amber-500" : "border-l-muted-foreground/30");
 
   return (
     <div
@@ -69,6 +91,12 @@ function CarPostit({ car }: { car: WorkshopCar }) {
       <p className="text-xs font-semibold truncate text-foreground">{carLabel(car)}</p>
       <p className="text-[11px] text-muted-foreground truncate">{car.licensePlate ?? "—"}</p>
       <p className="text-[11px] text-muted-foreground truncate">{clientLabel(car)}</p>
+      {car.appointmentStartTime && (
+        <p className="mt-0.5 flex items-center gap-1 text-[11px] font-medium text-amber-700">
+          <CalendarClock className="h-3 w-3 shrink-0" />
+          <span className="truncate">{monte ? rdvLabel(car) : "Rendez-vous"}</span>
+        </p>
+      )}
     </div>
   );
 }
@@ -174,6 +202,13 @@ export default function AtelierView({
     );
   }, [cars, carSearch]);
 
+  // Deux groupes dans la colonne : les véhicules attendus en rendez-vous cette
+  // semaine et qui n'ont pas (encore) de document, puis ceux en attente sur un OR
+  // ou une facture. Un véhicule en attente ET en rendez-vous reste dans le second,
+  // avec la ligne de son rendez-vous.
+  const rdvCars = useMemo(() => filteredCars.filter((c) => !c.latestDocType), [filteredCars]);
+  const waitingCars = useMemo(() => filteredCars.filter((c) => !!c.latestDocType), [filteredCars]);
+
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } })
   );
@@ -191,7 +226,7 @@ export default function AtelierView({
     const ws = format(monday, "yyyy-MM-dd");
     const [planRes, carsRes] = await Promise.allSettled([
       fetch(`/api/proxy/workshopPlanning?weekStart=${ws}`),
-      fetch("/api/proxy/workshopCarsAvailable"),
+      fetch(`/api/proxy/workshopCarsAvailable?weekStart=${ws}`),
     ]);
     if (planRes.status === "fulfilled" && planRes.value.ok)
       setPlanning(await planRes.value.json());
@@ -322,7 +357,22 @@ export default function AtelierView({
               />
             </div>
             <div className="flex-1 overflow-y-auto p-2 space-y-2 scrollbar-thin">
-              {filteredCars.map((car) => (
+              {rdvCars.length > 0 && (
+                <>
+                  <p className="flex items-baseline justify-between px-1 text-[11px] font-semibold uppercase tracking-wider text-amber-700">
+                    <span>Rendez-vous de la semaine</span>
+                    <span className="font-normal">{rdvCars.length}</span>
+                  </p>
+                  {rdvCars.map((car) => (
+                    <CarPostit key={car.vehicleId} car={car} />
+                  ))}
+                  <p className="flex items-baseline justify-between border-t px-1 pt-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    <span>OR et factures</span>
+                    <span className="font-normal">{waitingCars.length}</span>
+                  </p>
+                </>
+              )}
+              {waitingCars.map((car) => (
                 <CarPostit key={car.vehicleId} car={car} />
               ))}
             </div>
