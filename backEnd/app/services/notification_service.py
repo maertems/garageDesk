@@ -25,9 +25,11 @@ NOTIFICATION_REMINDER_DAYS_KEY = "notificationReminderDaysBefore"
 NOTIFICATION_REMINDER_TIME_KEY = "notificationReminderTime"
 NOTIFICATION_MESSAGE_ON_CREATE_KEY = "notificationMessageOnCreate"
 NOTIFICATION_MESSAGE_REMINDER_KEY = "notificationMessageReminder"
+NOTIFICATION_MESSAGE_ON_RESCHEDULE_KEY = "notificationMessageOnReschedule"
 
 DEFAULT_MESSAGE_CREATE = "Bonjour #PRENOM# #NOM#, votre rendez-vous est prévu le #JOUR#/#MOIS#/#YEAR# à #HEURE#. Véhicule: #MARQUE# #MODELE#."
 DEFAULT_MESSAGE_REMINDER = "Rappel: rendez-vous le #JOUR#/#MOIS#/#YEAR# à #HEURE#. Véhicule: #MARQUE# #MODELE#."
+DEFAULT_MESSAGE_RESCHEDULE = "Bonjour #PRENOM# #NOM#, votre rendez-vous est déplacé au #JOUR#/#MOIS#/#YEAR# à #HEURE#. Véhicule: #MARQUE# #MODELE#."
 
 
 def _get_setting(key: str, default: str = "") -> str:
@@ -47,12 +49,14 @@ def get_notification_settings() -> dict[str, Any]:
     time_str = _get_setting(NOTIFICATION_REMINDER_TIME_KEY, "19:00")
     msg_create = _get_setting(NOTIFICATION_MESSAGE_ON_CREATE_KEY, DEFAULT_MESSAGE_CREATE)
     msg_reminder = _get_setting(NOTIFICATION_MESSAGE_REMINDER_KEY, DEFAULT_MESSAGE_REMINDER)
+    msg_reschedule = _get_setting(NOTIFICATION_MESSAGE_ON_RESCHEDULE_KEY, DEFAULT_MESSAGE_RESCHEDULE)
     return {
         "notificationOnCreate": on_create,
         "notificationReminderDaysBefore": days_int,
         "notificationReminderTime": time_str,
         "notificationMessageOnCreate": msg_create,
         "notificationMessageReminder": msg_reminder,
+        "notificationMessageOnReschedule": msg_reschedule,
     }
 
 
@@ -175,14 +179,54 @@ def send_notification_on_create(appointment_id: int, triggered_by: str | None = 
     if not settings["notificationOnCreate"]:
         logger.warning("Notification création RDV %s: désactivée (paramètre notificationOnCreate)", appointment_id)
         return {"sent": 0, "failed": 0, "skipped": 0, "message": None}
+    return _notify_appointment(
+        appointment_id,
+        template=settings["notificationMessageOnCreate"] or DEFAULT_MESSAGE_CREATE,
+        notification_type="onCreate",
+        libelle="création",
+        triggered_by=triggered_by,
+    )
+
+
+def send_notification_on_reschedule(appointment_id: int, triggered_by: str | None = None) -> dict:
+    """
+    Prévient le client que son rendez-vous a changé de date ou d'heure.
+
+    Appelé par la modification d'un rendez-vous, seulement quand l'utilisateur l'a
+    demandé ET que le début a réellement changé : corriger une prestation ou un
+    commentaire ne doit jamais envoyer de message.
+
+    Ne dépend pas du réglage « notification à la création » : ici l'envoi est un
+    choix explicite, fait rendez-vous par rendez-vous. Même compte rendu que
+    `send_notification_on_create`.
+    """
+    settings = get_notification_settings()
+    return _notify_appointment(
+        appointment_id,
+        template=settings["notificationMessageOnReschedule"] or DEFAULT_MESSAGE_RESCHEDULE,
+        notification_type="onReschedule",
+        libelle="déplacement",
+        triggered_by=triggered_by,
+    )
+
+
+def _notify_appointment(
+    appointment_id: int,
+    *,
+    template: str,
+    notification_type: str,
+    libelle: str,
+    triggered_by: str | None,
+) -> dict:
+    """Envoie un message à propos d'un rendez-vous client sur tous les canaux actifs."""
     endpoints = get_endpoints()
     if not endpoints:
-        logger.warning("Notification création RDV %s: aucun canal d'envoi configuré (Admin > Notifications)", appointment_id)
+        logger.warning("Notification %s RDV %s: aucun canal d'envoi configuré (Admin > Notifications)", libelle, appointment_id)
         return {
             "sent": 0, "failed": 0, "skipped": 0,
             "message": "Aucun canal de notification configuré (Administration → Notifications).",
         }
-    logger.warning("Notification création: RDV id=%s, envoi vers %s canal(aux)", appointment_id, len(endpoints))
+    logger.warning("Notification %s: RDV id=%s, envoi vers %s canal(aux)", libelle, appointment_id, len(endpoints))
     with db_cursor() as cur:
         cur.execute(
             """
@@ -198,9 +242,8 @@ def send_notification_on_create(appointment_id: int, triggered_by: str | None = 
         )
         row = cur.fetchone()
     if not row or row["appointmentType"] != "client":
-        logger.warning("Notification création RDV %s: RDV non client ou introuvable", appointment_id)
+        logger.warning("Notification %s RDV %s: RDV non client ou introuvable", libelle, appointment_id)
         return {"sent": 0, "failed": 0, "skipped": 0, "message": None}
-    template = settings["notificationMessageOnCreate"] or DEFAULT_MESSAGE_CREATE
     context = build_message_context(
         first_name=row.get("firstName"),
         last_name=row.get("lastName"),
@@ -226,8 +269,8 @@ def send_notification_on_create(appointment_id: int, triggered_by: str | None = 
         if not destinataire:
             manque = "email" if ep_type == "email" else "téléphone"
             logger.warning(
-                "Notification création RDV %s: canal %s ignoré (client sans %s)",
-                appointment_id, ep_type, manque
+                "Notification %s RDV %s: canal %s ignoré (client sans %s)",
+                libelle, appointment_id, ep_type, manque
             )
             ignores.append(f"{ep_type} (client sans {manque})")
             # Consigné aussi : un canal sauté faute de coordonnées est la cause la
@@ -237,7 +280,7 @@ def send_notification_on_create(appointment_id: int, triggered_by: str | None = 
                 triggered_by=triggered_by or "system",
                 client_id=client_id,
                 recipient=None,
-                notification_type="onCreate",
+                notification_type=notification_type,
                 endpoint_type=ep_type,
                 success=False,
                 error_message=f"client sans {manque}",
@@ -253,7 +296,7 @@ def send_notification_on_create(appointment_id: int, triggered_by: str | None = 
             triggered_by=triggered_by or "system",
             client_id=client_id,
             recipient=destinataire,
-            notification_type="onCreate",
+            notification_type=notification_type,
             endpoint_type=ep_type,
             success=success,
             error_message=error,

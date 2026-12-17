@@ -5,9 +5,23 @@ from app.database import db_cursor
 from app.auth import get_current_user
 from app.schemas.appointment import AppointmentCreate, AppointmentUpdate, AppointmentResponse, AppointmentWithJoinsResponse
 from app.services.loan_availability import ensure_available
-from app.services.notification_service import send_notification_on_create
+from app.services.notification_service import send_notification_on_create, send_notification_on_reschedule
 
 router = APIRouter(prefix="/appointments", tags=["appointments"])
+
+
+def _doit_prevenir(notify_client: bool, ancien_debut, rdv: dict) -> bool:
+    """Faut-il prévenir le client après une modification ?
+
+    Seulement si c'est demandé, que le DÉBUT a changé (une durée allongée ne
+    déplace pas le rendez-vous) et qu'il s'agit d'un rendez-vous client.
+    """
+    return bool(
+        notify_client
+        and rdv.get("startTime") != ancien_debut
+        and rdv.get("appointmentType") == "client"
+        and rdv.get("clientId")
+    )
 
 
 def _periode_pret(debut, fin):
@@ -206,6 +220,8 @@ def update_appointment(
 ):
     # Clés en camelCase pour correspondre aux colonnes MySQL (by_alias=True)
     updates = data.model_dump(exclude_unset=True, by_alias=True)
+    # `notifyClient` n'est pas une colonne : retiré avant de composer l'UPDATE.
+    notify_client = bool(updates.pop("notifyClient", False))
     if not updates:
         with db_cursor() as cur:
             cur.execute(
@@ -219,7 +235,7 @@ def update_appointment(
     # Vérifier que le rendez-vous existe avant l'UPDATE
     with db_cursor() as cur:
         cur.execute(
-            "SELECT id, clientId, loanVehicleId, loanStartDate, loanEndDate FROM appointments WHERE id = %s",
+            "SELECT id, clientId, loanVehicleId, loanStartDate, loanEndDate, startTime FROM appointments WHERE id = %s",
             (appointment_id,),
         )
         actuel = cur.fetchone()
@@ -327,7 +343,24 @@ def update_appointment(
             with db_cursor(commit=True) as cur:
                 cur.execute("DELETE FROM workshopPlanning WHERE appointmentId = %s", (appointment_id,))
 
-    return AppointmentResponse(**row)
+    # Une modification n'envoie RIEN au client, sauf si elle déplace le
+    # rendez-vous et que l'utilisateur a demandé de le prévenir. Le contrôle du
+    # déplacement est refait ici : un appelant qui enverrait `notifyClient` avec
+    # une simple correction de prestation n'obtiendrait aucun envoi.
+    avertissement = None
+    if _doit_prevenir(notify_client, actuel["startTime"], row):
+        try:
+            resultat = send_notification_on_reschedule(appointment_id, triggered_by=current_user.get("login"))
+            avertissement = (resultat or {}).get("message")
+        except Exception as e:
+            # Comme à la création : le rendez-vous est déplacé, l'utilisateur
+            # apprend que le message n'est pas parti.
+            logging.getLogger(__name__).warning(
+                "Notification de déplacement (RDV %s): erreur %s", appointment_id, e
+            )
+            avertissement = f"Notification non envoyée — erreur interne : {e}"
+
+    return AppointmentResponse(**row, notificationWarning=avertissement)
 
 
 @router.delete("/{appointment_id}", status_code=204)

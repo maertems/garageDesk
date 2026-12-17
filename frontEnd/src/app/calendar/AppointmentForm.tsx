@@ -241,6 +241,13 @@ export default function AppointmentForm({
   );
   const [comment, setComment] = useState(seed?.comment ?? "");
   const [smsReminder, setSmsReminder] = useState(seed?.smsReminder ?? true);
+  // Début du rendez-vous tel qu'il est enregistré (« yyyy-MM-dd HH:mm »), pour
+  // savoir si la modification en cours le déplace. Modifier un rendez-vous
+  // n'envoie rien au client, sauf s'il change de date ou d'heure.
+  const [originalStart, setOriginalStart] = useState<string | null>(null);
+  // Case « prévenir le client », montrée seulement quand le début a changé.
+  // Nulle = pas encore touchée : elle suit alors « Notification du client ».
+  const [notifyMove, setNotifyMove] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
@@ -264,6 +271,15 @@ export default function AppointmentForm({
     if (isNaN(start.getTime())) return null;
     return addMinutes(start, durationMins);
   }, [startDate, startTime, durationMins]);
+
+  const dateMoved =
+    editingId != null &&
+    appointmentType === "client" &&
+    originalStart !== null &&
+    !!startDate &&
+    !!startTime &&
+    `${startDate} ${startTime}` !== originalStart;
+  const notifyMoveChecked = notifyMove ?? smsReminder;
 
   const endDateStr = endDateTime ? format(endDateTime, "yyyy-MM-dd") : "";
   const endTimeStr = endDateTime ? format(endDateTime, "HH:mm") : "";
@@ -325,6 +341,7 @@ export default function AppointmentForm({
         const end = parseISO(apt.endTime);
         setStartDate(format(start, "yyyy-MM-dd"));
         setStartTime(format(start, "HH:mm"));
+        setOriginalStart(format(start, "yyyy-MM-dd HH:mm"));
         const mins = differenceInMinutes(end, start);
         setDurationMins(dureeDepuisMinutes(mins, DURATION_OPTIONS[DURATION_OPTIONS.length - 1].value));
         setComment(apt.comment || "");
@@ -434,6 +451,8 @@ export default function AppointmentForm({
       smsReminder,
     };
     const isEdit = editingId != null;
+    // L'API refait le contrôle : sans changement de début, aucun envoi.
+    if (isEdit && dateMoved && notifyMoveChecked) body.notifyClient = true;
     const url = isEdit ? `/api/proxy/appointments/${editingId}` : "/api/proxy/appointments";
     const method = isEdit ? "PATCH" : "POST";
     const res = await fetch(url, {
@@ -981,6 +1000,20 @@ export default function AppointmentForm({
                   <p className="text-xs text-muted-foreground">
                     Fin : {endDateStr} à {endTimeStr}
                   </p>
+                )}
+                {dateMoved && (
+                  <label className="flex cursor-pointer items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                    <input
+                      type="checkbox"
+                      checked={notifyMoveChecked}
+                      onChange={(e) => setNotifyMove(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 accent-primary"
+                    />
+                    <span>
+                      Le rendez-vous change de date ou d&apos;heure : envoyer un SMS au client
+                      pour le prévenir du nouveau créneau
+                    </span>
+                  </label>
                 )}
               </div>
             </section>

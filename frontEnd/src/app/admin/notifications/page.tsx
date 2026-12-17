@@ -16,6 +16,8 @@ type NotificationSettings = {
   notificationReminderTime: string;
   notificationMessageOnCreate: string;
   notificationMessageReminder: string;
+  // Absent d'une API plus ancienne.
+  notificationMessageOnReschedule?: string;
 };
 
 type Endpoint = {
@@ -51,6 +53,7 @@ export default function AdminNotificationsPage() {
   const [reminderTime, setReminderTime] = useState("19:00");
   const [messageOnCreate, setMessageOnCreate] = useState("");
   const [messageReminder, setMessageReminder] = useState("");
+  const [messageOnReschedule, setMessageOnReschedule] = useState("");
 
   const [editingEndpoint, setEditingEndpoint] = useState<Endpoint | null>(null);
   const [editUrl, setEditUrl] = useState("");
@@ -79,6 +82,7 @@ export default function AdminNotificationsPage() {
           setReminderTime(toFullHour(s.notificationReminderTime ?? "19:00"));
           setMessageOnCreate(s.notificationMessageOnCreate ?? "");
           setMessageReminder(s.notificationMessageReminder ?? "");
+          setMessageOnReschedule(s.notificationMessageOnReschedule ?? "");
         }
         setEndpoints(Array.isArray(e) ? e : []);
       })
@@ -102,6 +106,7 @@ export default function AdminNotificationsPage() {
         notificationReminderTime: reminderTime,
         notificationMessageOnCreate: messageOnCreate,
         notificationMessageReminder: messageReminder,
+        notificationMessageOnReschedule: messageOnReschedule,
       }),
     });
     setSaving(false);
@@ -272,6 +277,20 @@ export default function AdminNotificationsPage() {
                   onChange={(e) => setMessageReminder(e.target.value)}
                   placeholder="Rappel : rendez-vous le #JOUR#/#MOIS#/#YEAR# à #HEURE#..."
                 />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="msgOnReschedule">Message « rendez-vous déplacé »</Label>
+                <Textarea
+                  id="msgOnReschedule"
+                  rows={3}
+                  value={messageOnReschedule}
+                  onChange={(e) => setMessageOnReschedule(e.target.value)}
+                  placeholder="Bonjour #PRENOM# #NOM#, votre rendez-vous est déplacé au #JOUR#/#MOIS#/#YEAR# à #HEURE#..."
+                />
+                <p className="text-xs text-muted-foreground">
+                  Envoyé seulement quand un rendez-vous change de date ou d&apos;heure et que
+                  l&apos;envoi est coché au moment du déplacement.
+                </p>
               </div>
               <p className="text-xs text-muted-foreground">{KEYWORDS_HELP}</p>
             </div>

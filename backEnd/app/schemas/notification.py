@@ -34,6 +34,7 @@ class NotificationSettingsResponse(CamelModel):
     notification_reminder_time: str = "19:00"  # HH:MM
     notification_message_on_create: str = ""
     notification_message_reminder: str = ""
+    notification_message_on_reschedule: str = ""
 
 
 class NotificationSettingsUpdate(CamelModel):
@@ -42,3 +43,4 @@ class NotificationSettingsUpdate(CamelModel):
     notification_reminder_time: Optional[str] = None
     notification_message_on_create: Optional[str] = None
     notification_message_reminder: Optional[str] = None
+    notification_message_on_reschedule: Optional[str] = None

@@ -15,6 +15,7 @@ from app.services.notification_service import (
     NOTIFICATION_REMINDER_TIME_KEY,
     NOTIFICATION_MESSAGE_ON_CREATE_KEY,
     NOTIFICATION_MESSAGE_REMINDER_KEY,
+    NOTIFICATION_MESSAGE_ON_RESCHEDULE_KEY,
     send_reminders,
 )
 
@@ -28,6 +29,7 @@ def _settings_to_response(settings: dict) -> NotificationSettingsResponse:
         notificationReminderTime=settings["notificationReminderTime"],
         notificationMessageOnCreate=settings["notificationMessageOnCreate"],
         notificationMessageReminder=settings["notificationMessageReminder"],
+        notificationMessageOnReschedule=settings["notificationMessageOnReschedule"],
     )
 
 
@@ -154,6 +156,7 @@ def update_settings(
         "notificationReminderTime": NOTIFICATION_REMINDER_TIME_KEY,
         "notificationMessageOnCreate": NOTIFICATION_MESSAGE_ON_CREATE_KEY,
         "notificationMessageReminder": NOTIFICATION_MESSAGE_REMINDER_KEY,
+        "notificationMessageOnReschedule": NOTIFICATION_MESSAGE_ON_RESCHEDULE_KEY,
     }
     for schema_key, db_key in key_map.items():
         if schema_key in updates:

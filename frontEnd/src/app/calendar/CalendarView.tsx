@@ -28,6 +28,14 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import AppointmentForm from "./AppointmentForm";
+import MoveConfirmDialog from "./MoveConfirmDialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog";
 import LoanReservationForm from "@/app/loan-vehicles/LoanReservationForm";
 import {
   AppointmentTooltipBody,
@@ -416,6 +424,11 @@ export default function CalendarView({
   const [reservationFormOpen, setReservationFormOpen] = useState(false);
   const [editingReservationId, setEditingReservationId] = useState<number | null>(null);
   const [activeDrag, setActiveDrag] = useState<{ apt: Appointment; heightPx: number } | null>(null);
+  // Déplacement lâché à la souris, en attente de confirmation : rien n'est
+  // enregistré tant que le dialogue n'est pas validé.
+  const [pendingMove, setPendingMove] = useState<{ apt: Appointment; newStart: Date; newEnd: Date } | null>(null);
+  // Le rendez-vous est déplacé, mais le SMS demandé n'est pas parti.
+  const [moveWarning, setMoveWarning] = useState<string | null>(null);
   const router = useRouter();
 
   const sensors = useSensors(
@@ -579,7 +592,19 @@ export default function CalendarView({
       )
         return;
 
-      // Optimistic update
+      // Rien n'est enregistré ici : le dialogue de confirmation dit de quel
+      // créneau à quel créneau, et demande s'il faut prévenir le client.
+      setPendingMove({ apt, newStart, newEnd });
+    },
+    [startMins, endMins]
+  );
+
+  const confirmMove = useCallback(
+    async (notifyClient: boolean) => {
+      if (!pendingMove) return;
+      const { apt, newStart, newEnd } = pendingMove;
+      // Mise à jour immédiate de l'affichage, corrigée par un rechargement si
+      // l'API refuse.
       setAppointments((prev) =>
         prev.map((a) =>
           a.id === apt.id
@@ -587,7 +612,6 @@ export default function CalendarView({
             : a
         )
       );
-
       try {
         const res = await fetch(`/api/proxy/appointments/${apt.id}`, {
           method: "PATCH",
@@ -595,14 +619,20 @@ export default function CalendarView({
           body: JSON.stringify({
             startTime: newStart.toISOString(),
             endTime: newEnd.toISOString(),
+            ...(notifyClient ? { notifyClient: true } : {}),
           }),
         });
         if (!res.ok) fetchAppointments();
+        else {
+          const saved = await res.json().catch(() => ({}));
+          if (saved?.notificationWarning) setMoveWarning(String(saved.notificationWarning));
+        }
       } catch {
         fetchAppointments();
       }
+      setPendingMove(null);
     },
-    [startMins, endMins, fetchAppointments]
+    [pendingMove, fetchAppointments]
   );
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -1089,6 +1119,43 @@ export default function CalendarView({
           </div>
         )}
       </div>
+
+      {pendingMove && (
+        <MoveConfirmDialog
+          move={{
+            title:
+              pendingMove.apt.appointmentType === "note"
+                ? (pendingMove.apt.comment ?? "Note")
+                : [
+                    [pendingMove.apt.clientLastName, pendingMove.apt.clientFirstName].filter(Boolean).join(" "),
+                    pendingMove.apt.vehicleLicensePlate,
+                  ]
+                    .filter(Boolean)
+                    .join(" — "),
+            oldStart: parseISO(pendingMove.apt.startTime),
+            newStart: pendingMove.newStart,
+            canNotify: pendingMove.apt.appointmentType !== "note" && !!pendingMove.apt.clientId,
+          }}
+          onCancel={() => setPendingMove(null)}
+          onConfirm={confirmMove}
+        />
+      )}
+
+      {moveWarning && (
+        <Dialog open onOpenChange={(o) => !o && setMoveWarning(null)}>
+          <DialogContent className="max-w-md">
+            <DialogHeader>
+              <DialogTitle>Rendez-vous déplacé, client non prévenu</DialogTitle>
+            </DialogHeader>
+            <p className="px-6 py-4 text-sm">{moveWarning}</p>
+            <DialogFooter>
+              <Button type="button" onClick={() => setMoveWarning(null)}>
+                Compris
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
 
       {/* Drag overlay — ghost suivant le curseur */}
       <DragOverlay dropAnimation={null}>

@@ -44,11 +44,15 @@ class AppointmentUpdate(CamelModel):
     smsReminder: Optional[bool] = None
     startTime: Optional[datetime] = None
     endTime: Optional[datetime] = None
+    # Pas une colonne : demande de prévenir le client du changement de date. Sans
+    # effet si le début du rendez-vous ne change pas.
+    notifyClient: Optional[bool] = None
 
 
 class AppointmentResponse(AppointmentBase):
     id: int
-    # Avertissement à afficher quand la notification de création n'est pas partie.
+    # Avertissement à afficher quand la notification (création, ou déplacement
+    # demandé avec `notifyClient`) n'est pas partie.
     # Absent le reste du temps. Le rendez-vous est créé dans tous les cas : un RDV
     # perdu parce qu'un SMS n'est pas parti serait un remède pire que le mal.
     notificationWarning: Optional[str] = None
