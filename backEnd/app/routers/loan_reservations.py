@@ -11,6 +11,7 @@ from app.schemas.loan_reservation import (
 )
 from app.services.loan_contract_pdf import generate_loan_contract_pdf
 from app.services.company_logo import fetch_logo
+from app.services.loan_availability import ensure_available
 
 router = APIRouter(prefix="/loanReservations", tags=["loanReservations"])
 
@@ -90,6 +91,7 @@ def get_loan_reservation(reservation_id: int, current_user: dict = Depends(get_c
 @router.post("", response_model=LoanReservationResponse, status_code=201)
 def create_loan_reservation(data: LoanReservationCreate, current_user: dict = Depends(get_current_user)):
     with db_cursor(commit=True) as cur:
+        ensure_available(cur, data.loanVehicleId, data.startDate, data.endDate)
         cur.execute(
             """
             INSERT INTO loanReservations (loanVehicleId, clientId, appointmentId, startDate, endDate, startMileage, fuelLevelEighths)
@@ -120,11 +122,26 @@ def create_loan_reservation(data: LoanReservationCreate, current_user: dict = De
 def update_loan_reservation(
     reservation_id: int, data: LoanReservationUpdate, current_user: dict = Depends(get_current_user)
 ):
-    with db_cursor() as cur:
-        cur.execute("SELECT id FROM loanReservations WHERE id = %s", (reservation_id,))
-        if cur.fetchone() is None:
-            raise HTTPException(status_code=404, detail={"code": "notFound", "message": "Loan reservation not found"})
     updates = data.model_dump(exclude_unset=True)
+    with db_cursor() as cur:
+        cur.execute(
+            "SELECT id, loanVehicleId, startDate, endDate FROM loanReservations WHERE id = %s",
+            (reservation_id,),
+        )
+        actuelle = cur.fetchone()
+        if actuelle is None:
+            raise HTTPException(status_code=404, detail={"code": "notFound", "message": "Loan reservation not found"})
+        # Contrôle seulement si le véhicule ou la période change : saisir le
+        # kilométrage de retour ne doit jamais être refusé pour un chevauchement.
+        if any(k in updates for k in ("loanVehicleId", "startDate", "endDate")):
+            apres = {**actuelle, **{k: v for k, v in updates.items() if k in actuelle}}
+            ensure_available(
+                cur,
+                apres["loanVehicleId"],
+                apres["startDate"],
+                apres["endDate"],
+                exclude_reservation_id=reservation_id,
+            )
     if updates:
         set_clause = ", ".join(f"`{k}` = %s" for k in updates.keys())
         values = list(updates.values()) + [reservation_id]

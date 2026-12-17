@@ -23,6 +23,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
+import {
+  loanConflict,
+  loanVehicleBlocked,
+  periodeEnJours,
+  type LoanConflict,
+  type LoanReservationPeriod,
+} from "@/lib/loanAvailability";
 import ClientForm from "@/app/clients/ClientForm";
 import ClientPicker from "@/components/clients/ClientPicker";
 import { useClientSearch } from "@/components/clients/useClientSearch";
@@ -51,12 +58,7 @@ type LoanVehicle = {
   model?: string;
   active?: boolean;
 };
-type LoanReservationLite = {
-  id: number;
-  loanVehicleId: number;
-  endDate: string | null;
-  appointmentId?: number | null;
-};
+type LoanReservationLite = LoanReservationPeriod;
 
 /**
  * Le rendez-vous tel que le calendrier le tient déjà en mémoire, quand on clique
@@ -503,18 +505,34 @@ export default function AppointmentForm({
     a.code === "mechanic" ? -1 : b.code === "mechanic" ? 1 : 0
   );
 
-  const occupiedLoanVehicleIds = useMemo(() => {
-    const today = new Date().toISOString().slice(0, 10);
-    return new Set(
-      loanReservations
-        .filter((r) => {
-          const isActive = r.endDate === null || r.endDate.slice(0, 10) >= today;
-          const isCurrentAppt = editingId !== null && r.appointmentId === editingId;
-          return isActive && !isCurrentAppt;
-        })
-        .map((r) => r.loanVehicleId)
-    );
-  }, [loanReservations, editingId]);
+  // Période du prêt : ses dates si elles sont saisies, sinon le jour du
+  // rendez-vous — c'est lui qui devient le début du prêt au choix du véhicule.
+  const loanPeriode = useMemo(() => {
+    const debut = loanStartDate || startDate;
+    return debut ? periodeEnJours(debut, loanEndDate) : null;
+  }, [loanStartDate, loanEndDate, startDate]);
+
+  // Conflit de chaque véhicule avec cette période — et non plus « a un prêt en
+  // cours aujourd'hui », qui interdisait de réserver un véhicule sorti pour une
+  // date où il serait rentré.
+  const loanConflicts = useMemo(() => {
+    const parVehicule = new Map<number, LoanConflict>();
+    if (!loanPeriode) return parVehicule;
+    for (const lv of loanVehicles) {
+      const c = loanConflict(
+        loanReservations,
+        lv.id,
+        loanPeriode.start,
+        loanPeriode.end,
+        (r) => editingId !== null && r.appointmentId === editingId
+      );
+      if (c) parVehicule.set(lv.id, c);
+    }
+    return parVehicule;
+  }, [loanVehicles, loanReservations, loanPeriode, editingId]);
+
+  const selectedLoanConflict =
+    loanVehicleId !== "" ? loanConflicts.get(loanVehicleId) ?? null : null;
 
   // Les véhicules de prêt inactifs ne sont plus proposés, sauf celui déjà
   // affecté au rendez-vous en cours de modification : le retirer viderait le
@@ -821,12 +839,16 @@ export default function AppointmentForm({
                   >
                     <option value="">Pas de prêt</option>
                     {selectableLoanVehicles.map((lv) => {
-                      const occupied = occupiedLoanVehicleIds.has(lv.id);
+                      const conflict = loanConflicts.get(lv.id) ?? null;
                       return (
-                        <option key={lv.id} value={lv.id} disabled={occupied}>
+                        <option
+                          key={lv.id}
+                          value={lv.id}
+                          disabled={loanVehicleBlocked(conflict, loanPeriode?.end ?? null)}
+                        >
                           {lv.uniqueNumber} — {lv.licensePlate}{" "}
                           {[lv.brand, lv.model].filter(Boolean).join(" ") || ""}
-                          {occupied ? " (déjà prêté)" : ""}
+                          {conflict ? ` (${conflict.label})` : ""}
                           {lv.active === false ? " (inactif)" : ""}
                         </option>
                       );
@@ -879,6 +901,11 @@ export default function AppointmentForm({
                       <FileText className="h-3.5 w-3.5" />
                       Contrat de prêt (PDF)
                     </a>
+                  )}
+                  {selectedLoanConflict && (
+                    <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                      {selectedLoanConflict.message}
+                    </p>
                   )}
                   {!linkedReservationId && loanVehicleId !== "" && (
                     // La réservation n'existe qu'après enregistrement : proposer le

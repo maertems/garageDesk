@@ -4,9 +4,18 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from app.database import db_cursor
 from app.auth import get_current_user
 from app.schemas.appointment import AppointmentCreate, AppointmentUpdate, AppointmentResponse, AppointmentWithJoinsResponse
+from app.services.loan_availability import ensure_available
 from app.services.notification_service import send_notification_on_create
 
 router = APIRouter(prefix="/appointments", tags=["appointments"])
+
+
+def _periode_pret(debut, fin):
+    """Période occupée par un prêt saisi depuis un rendez-vous : des jours entiers."""
+    return (
+        datetime.combine(debut, dt_time.min),
+        datetime.combine(fin, dt_time(23, 59, 59, 999999)) if fin else None,
+    )
 
 
 @router.get(
@@ -99,6 +108,11 @@ def get_appointment(appointment_id: int, current_user: dict = Depends(get_curren
 
 @router.post("", response_model=AppointmentResponse, status_code=201)
 def create_appointment(data: AppointmentCreate, current_user: dict = Depends(get_current_user)):
+    # Avant toute écriture : un véhicule de prêt déjà pris sur la période fait
+    # refuser le rendez-vous entier, plutôt que de l'enregistrer sans son prêt.
+    if data.loanVehicleId and data.loanStartDate and data.clientId:
+        with db_cursor() as cur:
+            ensure_available(cur, data.loanVehicleId, *_periode_pret(data.loanStartDate, data.loanEndDate))
     with db_cursor(commit=True) as cur:
         cur.execute(
             """
@@ -204,9 +218,24 @@ def update_appointment(
         return AppointmentResponse(**row)
     # Vérifier que le rendez-vous existe avant l'UPDATE
     with db_cursor() as cur:
-        cur.execute("SELECT id FROM appointments WHERE id = %s", (appointment_id,))
-        if cur.fetchone() is None:
+        cur.execute(
+            "SELECT id, clientId, loanVehicleId, loanStartDate, loanEndDate FROM appointments WHERE id = %s",
+            (appointment_id,),
+        )
+        actuel = cur.fetchone()
+        if actuel is None:
             raise HTTPException(status_code=404, detail={"code": "notFound", "message": "Appointment not found"})
+        # Disponibilité du véhicule de prêt, seulement si le prêt lui-même change :
+        # modifier le commentaire d'un rendez-vous ne doit pas être refusé.
+        if any(k in updates for k in ("loanVehicleId", "loanStartDate", "loanEndDate")):
+            apres = {**actuel, **{k: v for k, v in updates.items() if k in actuel}}
+            if apres["loanVehicleId"] and apres["loanStartDate"] and apres["clientId"]:
+                ensure_available(
+                    cur,
+                    apres["loanVehicleId"],
+                    *_periode_pret(apres["loanStartDate"], apres["loanEndDate"]),
+                    exclude_appointment_id=appointment_id,
+                )
     # Ordre fixe des colonnes pour que les paramètres correspondent bien au WHERE id = %s
     columns_order = [
         "clientId", "vehicleId", "categoryId", "statusId", "loanVehicleId", "loanStartDate", "loanEndDate",

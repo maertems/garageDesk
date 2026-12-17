@@ -16,6 +16,12 @@ import ClientModal from "@/app/clients/ClientModal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  loanConflict,
+  loanVehicleBlocked,
+  type LoanConflict,
+  type LoanReservationPeriod,
+} from "@/lib/loanAvailability";
 import FuelGauge from "./FuelGauge";
 
 type Client = { id: number; firstName: string | null; lastName: string };
@@ -115,7 +121,7 @@ export default function LoanReservationForm({
   // modification, le client s'affiche depuis la réservation, pas depuis ce champ.
   const clientSearch = useClientSearch<Client>();
   const [vehicles, setVehicles] = useState<LoanVehicle[]>([]);
-  const [activeReservations, setActiveReservations] = useState<{ id: number; loanVehicleId: number; endDate: string | null }[]>([]);
+  const [activeReservations, setActiveReservations] = useState<LoanReservationPeriod[]>([]);
   const [reservation, setReservation] = useState<Reservation | null>(null);
   const [loading, setLoading] = useState(isEdit);
   const [clientId, setClientId] = useState<number | "">("");
@@ -256,18 +262,33 @@ export default function LoanReservationForm({
     }
   }
 
-  const occupiedVehicleIds = useMemo(() => {
-    const today = new Date().toISOString().slice(0, 10);
-    return new Set(
-      activeReservations
-        .filter((r) => {
-          const isActive = r.endDate === null || r.endDate.slice(0, 10) >= today;
-          const isCurrentReservation = editingId !== null && r.id === editingId;
-          return isActive && !isCurrentReservation;
-        })
-        .map((r) => r.loanVehicleId)
-    );
-  }, [activeReservations, editingId]);
+  // Période demandée, telle qu'elle sera envoyée. Sans date de début saisie, on
+  // raisonne sur « maintenant » : la liste montre les véhicules sortis à l'instant.
+  const periode = useMemo(() => {
+    const start = startDate ? new Date(`${startDate}T${startTime}:00`) : new Date();
+    const end = endDate ? new Date(`${endDate}T${endTime}:00`) : null;
+    return { start, end };
+  }, [startDate, startTime, endDate, endTime]);
+
+  // Conflit de chaque véhicule avec la période demandée — et non plus « a un prêt
+  // en cours aujourd'hui », qui interdisait de réserver un véhicule sorti pour une
+  // date où il serait rentré.
+  const conflicts = useMemo(() => {
+    const parVehicule = new Map<number, LoanConflict>();
+    for (const v of vehicles) {
+      const c = loanConflict(
+        activeReservations,
+        v.id,
+        periode.start,
+        periode.end,
+        (r) => editingId !== null && r.id === editingId
+      );
+      if (c) parVehicule.set(v.id, c);
+    }
+    return parVehicule;
+  }, [vehicles, activeReservations, periode, editingId]);
+
+  const selectedConflict = loanVehicleId !== "" ? conflicts.get(loanVehicleId) ?? null : null;
 
   // Les véhicules inactifs ne sont plus proposés, sauf celui déjà affecté à la
   // réservation en cours de modification : le retirer viderait le select.
@@ -373,12 +394,16 @@ export default function LoanReservationForm({
                     >
                       <option value="">— Choisir un véhicule —</option>
                       {selectableVehicles.map((v) => {
-                        const occupied = occupiedVehicleIds.has(v.id);
+                        const conflict = conflicts.get(v.id) ?? null;
                         return (
-                          <option key={v.id} value={v.id} disabled={occupied}>
+                          <option
+                            key={v.id}
+                            value={v.id}
+                            disabled={loanVehicleBlocked(conflict, periode.end)}
+                          >
                             {v.uniqueNumber} — {v.licensePlate}{" "}
                             {[v.brand, v.model].filter(Boolean).join(" ") || ""}
-                            {occupied ? " (déjà prêté)" : ""}
+                            {conflict ? ` (${conflict.label})` : ""}
                             {v.active === false ? " (inactif)" : ""}
                           </option>
                         );
@@ -452,6 +477,11 @@ export default function LoanReservationForm({
                       </select>
                     </div>
                   </div>
+                  {selectedConflict && (
+                    <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                      {selectedConflict.message}
+                    </p>
+                  )}
                   {isOngoing && (
                     <Button
                       type="button"
